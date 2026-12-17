@@ -47,19 +47,4 @@ fit$pt
 `pt` contains the endpoints; `ci` and `influence` are returned when available
 and are `NULL` in point-only mode. See `?regCombin_BLP` and the vignette.
 
-## Version 0.2.8
-
-This version corrects the conditional weighted point-estimate calculation in
-`direct = TRUE`. It leaves the original Eq. (7) and Eq. (6) estimator paths
-and their EMD implementation unchanged. The reserved argument `DP` must be
-`FALSE`. See [NEWS.md](NEWS.md).
-
-**Limitations of direct mode:** weighted influence-function inference is not
-validated; use `pt_est = TRUE` with nonuniform weights. The original small-cell
-cutoff sets the contribution of excluded cells to zero; this is not in general
-an exact full-sample bound. Use `min_cell_size = 1` for exact empirical checks,
-when both samples have compatible positive-mass support and common cell
-probabilities. The existing pooling convention is not an exact empirical
-common-target reweighting when those probabilities differ.
-
 License: GPL-3 (as declared in the November 2026 source candidate).
