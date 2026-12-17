@@ -31,8 +31,7 @@ fit <- regCombin_BLP(Ldata, Rdata, out_var = "Y", nc_var = "P",
 fit$pt
 ```
 
-For finite-support common variables, use `direct = TRUE`. The following
-small matched-data masking example has exact empirical bounds `[0, 2/9]`:
+For finite-support common variables, use `direct = TRUE`. 
 
 ```r
 d <- data.frame(P = c(0,1,3,2,4,5), Y = c(0,1,0,1,0,1),
