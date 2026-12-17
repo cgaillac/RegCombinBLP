@@ -1,0 +1,78 @@
+---
+title: "RegCombinBLP: data contract, estimator paths, and reproducible use"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{RegCombinBLP: data contract, estimator paths, and reproducible use}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+```
+
+# Purpose
+
+`RegCombinBLP` is designed for two-sample regression problems in which the outcome and some regressors are never jointly observed. The package reports componentwise bounds on best linear prediction coefficients and inference for the bound endpoints.
+
+# Data contract
+
+Let the outcome-side sample be $S_1$ (`Ldata`) and the regressor-side sample be $S_2$ (`Rdata`). The rows are unrelated across samples. `out_var` is observed only in `Ldata`; `nc_var` is observed only in `Rdata`. `c_var` and `w_var`, when supplied, must exist in both samples.
+
+`c_var` enters the target projection. `w_var` is auxiliary: it is used for identification/conditioning but is not itself a target regressor.
+
+# Choosing an estimator path
+
+A practical decision sequence is:
+
+1. If no common variables are observed, leave `c_var = NULL`, `w_var = NULL`.
+2. If common variables are continuous or have many support points, use the finite-partition path (`discrete = TRUE`, usually `exact = 2`).
+3. If all common variables have genuine finite support and cells are sufficiently populated in both samples, `direct = TRUE` uses natural cells.
+4. Use `ASN = TRUE` for the paper's asymptotic-normal inference. Use `ASN = FALSE` only when you specifically want the historical resampling inference.
+
+# Common-variable finite partition
+
+The adaptive path first obtains residual objects on the two sides, forms an index based on projected absolute residual magnitudes, and applies K-means to this low-dimensional index. Within each cell it computes upper/lower rearrangement or L-statistic terms and aggregates them with estimated cell probabilities.
+
+The default number of cells grows at a rate controlled by `expo = 0.15`. Set `K_sel` to a positive integer to override the automatic rule. Because large `K` reduces observations per cell, sensitivity to `K` should be reported when it materially affects the empirical result.
+
+# Direct finite-support path
+
+`direct = TRUE` bypasses the adaptive K-means construction and uses the observed joint support of `(X_c, W_a)` as cells. This is appropriate for discrete variables with repeated observations per cell, not continuous covariates.
+
+The returned object includes `K` and `p_k`; these should be inspected together with empirical cell counts. The existing `min_cell_size` rule sets the L-statistic contribution of excluded cells to zero, without removing those cells from the other moments. This need not equal the sharp full-sample empirical bound. For exact empirical checks with common positive-mass support, set `min_cell_size = 1`. Since version 0.2.8 the within-cell point calculation uses weighted empirical step quantiles rather than an unweighted interpolation grid. Weighted direct-cell influence functions have not been validated for this correction; use `pt_est = TRUE` with nonuniform weights. No change was made to the ordinary EMD estimator.
+
+# Pooling
+
+With `pool = TRUE`, common-variable moments and cell probabilities are pooled across samples using the sample-size share `lambda`. With `pool = FALSE`, the corresponding objects are formed from the outcome/main-sample side. The switch therefore affects both the estimator and its influence function.
+
+# Weights
+
+Observation weights are optional. The public wrapper requires finite, non-negative weights with positive total mass and normalizes each sample's weights to sum to one.
+
+# Point estimates only
+
+For simulation loops or tuning-parameter searches where inference is not needed, use:
+
+```{r}
+fit <- regCombin_BLP(
+  Ldata, Rdata,
+  out_var = "Y", nc_var = "Xo",
+  c_var = "Xc", w_var = "Wa",
+  discrete = TRUE, exact = 2,
+  pt_est = TRUE
+)
+fit$pt
+```
+
+This now returns cleanly with `ci = NULL` and `influence = NULL`.
+
+# Inference controls
+
+`alpha` is the one-sided significance level used in endpoint construction. Version 0.2.0 respects the supplied value. For the non-ASN path, `n_resamples` controls the number of replications and defaults to 500.
+
+Parallel resampling uses `snowfall` and the `nbCores` argument. Reproducibility on clusters also depends on R/package versions, worker startup, and random-number handling, so those should be recorded in a replication log.
+
+# Reproducibility checklist
+
+For an empirical replication, record: R version; package version/commit; exact variable mapping; sample sizes; missing-data filters; weight construction; `discrete`, `exact`, `direct`, `pool`, `K_sel`, `expo`, and `min_cell_size`; `ASN`, `bootstrap`, `n_resamples`, `alpha`; number of cores; random seeds; and the output object before table formatting.

@@ -1,42 +1,42 @@
-#' Function to create the matrix of the support points for the common regressors Xc
+#' Create support points for common variables
 #'
-#' @param dimX the dimension of the common regressors Xc.
-#' @param c_var the label of these regressors.
-#' @param Rdata dataset containing (Xnc,Xc) where Xnc are the non commonly observed regressors, Xc are potential common regressors.
+#' Construct the Cartesian product of the observed marginal supports of the
+#' variables used to define common-variable cells.  The implementation works
+#' for any positive number of common variables; older versions were hard-coded
+#' only up to dimension 10.
 #'
-#' @return
-#' a matrix of the values of the support points for the common regressors Xc
+#' @param dimX Integer number of common variables.
+#' @param c_var Character vector naming the common variables in `Rdata`.
+#' @param Rdata Data frame or matrix containing the named variables.
 #'
-#'
-#'dimW_all, c_var0, Rdatad
-create_values <- function(dimX,c_var,Rdata){
-  ### to do, modify to include the possibility of HD factor variables.
-  res = vector("list")
-  for(i in 1:length(c_var)){
-    res[[i]] <- sort(unique(Rdata[,c_var[i]]))
+#' @return For `dimX = 1`, a sorted vector of observed support values.  For
+#'   `dimX > 1`, a data frame with one row per Cartesian-product support point
+#'   and one column per common variable.
+create_values <- function(dimX, c_var, Rdata) {
+  if (length(dimX) != 1L || is.na(dimX) || dimX < 1 || dimX != as.integer(dimX)) {
+    stop("create_values: 'dimX' must be a positive integer.")
+  }
+  dimX <- as.integer(dimX)
+  if (length(c_var) != dimX) {
+    stop("create_values: length(c_var) must equal dimX.")
+  }
+  if (is.null(colnames(Rdata))) {
+    stop("create_values: Rdata must have column names.")
+  }
+  missing_vars <- setdiff(c_var, colnames(Rdata))
+  if (length(missing_vars) > 0L) {
+    stop("create_values: variables not found in Rdata: ", paste(missing_vars, collapse = ", "))
   }
 
-  if(dimX ==1){
-    res =res[[1]]
-  }else if(dimX ==2){
-    res = expand.grid(res[[1]],res[[2]])
-  }else if(dimX ==3){
-    res = expand.grid(res[[1]],res[[2]],res[[3]])
-  }else if(dimX ==4){
-    res = expand.grid(res[[1]],res[[2]],res[[3]],res[[4]])
-  }else if(dimX ==5){
-    res = expand.grid(res[[1]],res[[2]],res[[3]],res[[4]],res[[5]])
-  }else if(dimX ==6){
-    res = expand.grid(res[[1]],res[[2]],res[[3]],res[[4]],res[[5]],res[[6]])
-  }else if(dimX ==7){
-    res = expand.grid(res[[1]],res[[2]],res[[3]],res[[4]],res[[5]],res[[6]],res[[7]])
-  }else if(dimX ==8){
-    res = expand.grid(res[[1]],res[[2]],res[[3]],res[[4]],res[[5]],res[[6]],res[[7]],res[[8]])
-  }else if(dimX ==9){
-    res = expand.grid(res[[1]],res[[2]],res[[3]],res[[4]],res[[5]],res[[6]],res[[7]],res[[8]],res[[9]])
-  }else if(dimX ==10){
-    res = expand.grid(res[[1]],res[[2]],res[[3]],res[[4]],res[[5]],res[[6]],res[[7]],res[[8]],res[[9]],res[[10]])
+  supports <- lapply(c_var, function(v) sort(unique(Rdata[, v])))
+  names(supports) <- c_var
+
+  if (dimX == 1L) {
+    return(supports[[1L]])
   }
 
-  return(res)
+  out <- do.call(expand.grid, c(supports, KEEP.OUT.ATTRS = FALSE,
+                                stringsAsFactors = FALSE))
+  colnames(out) <- c_var
+  out
 }

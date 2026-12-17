@@ -1,115 +1,95 @@
-#' Compute 1D Earth Mover's Distance (EMD) for Sorted Distributions
+#' One-dimensional earth mover distance for sorted supports
 #'
-#' This function computes the 1-dimensional Earth Mover's Distance (EMD) between two
-#' sorted distributions with associated weights. The distributions `u` and `v`
-#' must be sorted in ascending order. It supports different distance metrics.
+#' Internal transport kernel for empirical one-dimensional distributions. The
+#' support vectors need not be pre-sorted: callers in this package typically
+#' sort them together with their weights before calling this routine.
 #'
-#' @param u_weights Numeric vector of weights for the `u` distribution. Must be same length as `u`.
-#' @param v_weights Numeric vector of weights for the `v` distribution. Must be same length as `v`.
-#' @param u Numeric vector of sorted points for the first distribution.
-#' @param v Numeric vector of sorted points for the second distribution.
-#' @param metric Character. Distance metric to use. Options:
-#'   1. `'sqeuclidean'` (default): squared Euclidean distance.
-#'   2. `'euclidean'` or `'cityblock'`: absolute distance.
-#'   3. `'minkowski'`: Minkowski distance with order `p`.
-#' @param p Numeric. Power parameter for the Minkowski metric (default is 2.0).
-#'
-#' @return A list with components:
-#' \describe{
-#'   \item{G}{Numeric vector of transported weights along the optimal flow.}
-#'   \item{indices}{Matrix of indices indicating source (`u`) and target (`v`) positions for each transported weight.}
-#'   \item{cost}{Numeric scalar. The total transportation cost (EMD) between `u` and `v`.}
-#' }
-#'
-#' @details
-#' This function assumes that `u` and `v` are sorted in ascending order. The algorithm
-#' implements a simple greedy approach for 1D distributions:
-#' it iteratively moves weight from the current source to the current target until
-#' all mass is transported. Different distance metrics can be specified to compute
-#' the cost, including squared Euclidean, Manhattan, and Minkowski distances.
-#'
-#' @note
-#' Adapted from the Python Optimal Transport (POT) library:
-#' Flamary R., Vincent-Cuaz C., Courty N., Gramfort A., et al. POT Python Optimal Transport (version 0.9.5).
-#' URL: https://github.com/PythonOT/POT
-#'
-#'
-#' @examples
-#' \dontrun{
-#' # Simple example with uniform weights
-#' u <- c(1, 2, 3)
-#' v <- c(2, 3, 4)
-#' u_weights <- c(0.3, 0.4, 0.3)
-#' v_weights <- c(0.5, 0.2, 0.3)
-#' emd_1d_sorted(u_weights, v_weights, u, v)
-#'
-#' # Using the Minkowski distance
-#' emd_1d_sorted(u_weights, v_weights, u, v, metric = 'minkowski', p = 3)
-#'}
-#' @export
-#'
-emd_1d_sorted <- function(u_weights, v_weights, u, v, metric = 'sqeuclidean', p = 2.0) {
-  # Check if the input parameters are consistent
-  if (length(u_weights) != length(u) || length(v_weights) != length(v)) {
-    stop("Lengths of weights and corresponding points must be the same.")
-  }
+#' @param u_weights,v_weights Non-negative masses attached to `u` and `v`.
+#'   Total mass must agree up to numerical tolerance.
+#' @param u,v Numeric support vectors.
+#' @param metric One of `"sqeuclidean"`, `"euclidean"`, `"cityblock"`, or
+#'   `"minkowski"`.
+#' @param p Power for the Minkowski cost.
+#' @return A list with transported masses `G`, zero-based source/target indices
+#'   `indices`, and total transport `cost`.
+emd_1d_sorted <- function(u_weights, v_weights, u, v,
+                          metric = "sqeuclidean", p = 2.0) {
+  u_weights <- as.numeric(u_weights)
+  v_weights <- as.numeric(v_weights)
+  u <- as.numeric(u)
+  v <- as.numeric(v)
 
-  # Initialize variables
+  if (length(u_weights) != length(u) || length(v_weights) != length(v)) {
+    stop("emd_1d_sorted: lengths of weights and corresponding points must agree.")
+  }
+  if (!length(u) || !length(v)) stop("emd_1d_sorted: supports must be non-empty.")
+  if (any(!is.finite(u_weights)) || any(!is.finite(v_weights)) ||
+      any(u_weights < 0) || any(v_weights < 0)) {
+    stop("emd_1d_sorted: weights must be finite and non-negative.")
+  }
+  if (any(!is.finite(u)) || any(!is.finite(v))) {
+    stop("emd_1d_sorted: support points must be finite.")
+  }
+  total_u <- sum(u_weights)
+  total_v <- sum(v_weights)
+  tol <- 100 * .Machine$double.eps * max(1, total_u, total_v)
+  if (total_u <= 0 || total_v <= 0 || abs(total_u - total_v) > tol) {
+    stop("emd_1d_sorted: source and target weights must have the same positive total mass.")
+  }
+  if (!metric %in% c("sqeuclidean", "cityblock", "euclidean", "minkowski")) {
+    stop("emd_1d_sorted: unsupported metric.")
+  }
+  if (!is.finite(p) || p <= 0) stop("emd_1d_sorted: p must be positive.")
+
+  # Remove zero-mass atoms. This avoids zero-progress iterations while leaving
+  # the transport problem unchanged.
+  keep_u <- u_weights > 0
+  keep_v <- v_weights > 0
+  u_weights <- u_weights[keep_u]; u <- u[keep_u]
+  v_weights <- v_weights[keep_v]; v <- v[keep_v]
+
   cost <- 0.0
   n <- length(u_weights)
   m <- length(v_weights)
-  i <- 0
-  w_i <- u_weights[1]
-  j <- 0
-  w_j <- v_weights[1]
-  m_ij <- 0.0
+  i <- 1L
+  j <- 1L
+  w_i <- u_weights[i]
+  w_j <- v_weights[j]
+  G <- numeric(n + m - 1L)
+  indices <- matrix(0L, nrow = n + m - 1L, ncol = 2L)
+  cur_idx <- 1L
 
-  G <- numeric(n + m - 1)  # Transportation matrix
-  indices <- matrix(0, nrow = n + m - 1, ncol = 2)  # Indices matrix
-
-  cur_idx <- 0
-
-  # Main loop for solving the transportation problem
   repeat {
-    # Calculate the distance based on the given metric
-    if (metric == 'sqeuclidean') {
-      m_ij <- (u[i + 1] - v[j + 1])^2
-    } else if (metric == 'cityblock' || metric == 'euclidean') {
-      m_ij <- abs(u[i + 1] - v[j + 1])
-    } else if (metric == 'minkowski') {
-      m_ij <- abs(u[i + 1] - v[j + 1])^p
+    if (metric == "sqeuclidean") {
+      m_ij <- (u[i] - v[j])^2
+    } else if (metric %in% c("cityblock", "euclidean")) {
+      m_ij <- abs(u[i] - v[j])
     } else {
-      stop("Unsupported metric")
+      m_ij <- abs(u[i] - v[j])^p
     }
 
-    # Decide how to move between source and target distributions
-    if (w_i < w_j || j == m - 1) {
-      cost <- cost + m_ij * w_i
-      G[cur_idx + 1] <- w_i
-      indices[cur_idx + 1, 1] <- i
-      indices[cur_idx + 1, 2] <- j
-      i <- i + 1
-      if (i == n) {
-        break
-      }
-      w_j <- w_j - w_i
-      w_i <- u_weights[i + 1]
-    } else {
-      cost <- cost + m_ij * w_j
-      G[cur_idx + 1] <- w_j
-      indices[cur_idx + 1, 1] <- i
-      indices[cur_idx + 1, 2] <- j
-      j <- j + 1
-      if (j == m) {
-        break
-      }
-      w_i <- w_i - w_j
-      w_j <- v_weights[j + 1]
-    }
+    mass <- min(w_i, w_j)
+    cost <- cost + m_ij * mass
+    G[cur_idx] <- mass
+    # Preserve the historical zero-based indexing of this helper.
+    indices[cur_idx, ] <- c(i - 1L, j - 1L)
+    w_i <- w_i - mass
+    w_j <- w_j - mass
 
-    cur_idx <- cur_idx + 1
+    if (w_i <= tol) {
+      i <- i + 1L
+      if (i > n) break
+      w_i <- u_weights[i]
+    }
+    if (w_j <= tol) {
+      j <- j + 1L
+      if (j > m) break
+      w_j <- v_weights[j]
+    }
+    cur_idx <- cur_idx + 1L
   }
 
-  cur_idx <- cur_idx + 1
-  return(list(G = G[1:cur_idx], indices = indices[1:cur_idx, ], cost = cost))
+  list(G = G[seq_len(cur_idx)],
+       indices = indices[seq_len(cur_idx), , drop = FALSE],
+       cost = cost)
 }
